@@ -1,6 +1,8 @@
 // Obsługa formularza konsultacji online
 document.addEventListener("DOMContentLoaded", function () {
   const form = document.getElementById("consultation-form");
+  if (!form) return;
+  const loadedAt = Date.now(); // serwer odrzuca zgłoszenia wysłane w kilka sekund po otwarciu strony
   const submitButton = form.querySelector('button[type="submit"]');
   const originalButtonText = submitButton.textContent;
 
@@ -113,6 +115,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Przygotuj dane formularza
     const formData = new FormData(form);
+    formData.append("_elapsed", String(Date.now() - loadedAt));
+    formData.append("_lang", document.documentElement.lang === "en" ? "en" : "pl");
 
     // Wyślij formularz (adres z atrybutu action — działa także z /en/)
     fetch(form.getAttribute("action") || "process-form.php", {

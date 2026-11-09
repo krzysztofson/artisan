@@ -15,38 +15,137 @@ function json_response(string $status, string $message, array $extra = []): void
     exit;
 }
 
+// =====================================================================
+// Ochrona przed botami (honeypot, czas wypełniania, limit z jednego IP)
+// Odrzucone próby są zapisywane w form-guard/blocked.log (katalog
+// tworzy się sam i jest zablokowany dla przeglądarek przez .htaccess).
+// =====================================================================
+const GUARD_MIN_SECONDS   = 5;   // człowiek nie wypełni tego formularza szybciej
+const GUARD_MAX_PER_HOUR  = 3;   // przyjętych zgłoszeń z jednego IP na godzinę
+const GUARD_MAX_PER_DAY   = 6;   // … i na dobę
+const GUARD_MAX_FILES     = 16;
+const GUARD_MAX_TEXT      = 5000; // znaków w polu tekstowym
+
+function guard_dir(): ?string {
+    $dir = __DIR__ . '/form-guard';
+    if (!is_dir($dir) && !@mkdir($dir, 0755, true)) {
+        return null;
+    }
+    $htaccess = $dir . '/.htaccess';
+    if (!file_exists($htaccess)) {
+        @file_put_contents($htaccess,
+            "<IfModule mod_authz_core.c>\n  Require all denied\n</IfModule>\n" .
+            "<IfModule !mod_authz_core.c>\n  Order Allow,Deny\n  Deny from all\n</IfModule>\n");
+    }
+    return is_writable($dir) ? $dir : null;
+}
+
+function guard_log(string $reason): void {
+    $dir = guard_dir();
+    if ($dir === null) {
+        return;
+    }
+    $file = $dir . '/blocked.log';
+    if (@filesize($file) > 512 * 1024) {
+        @rename($file, $file . '.1');
+    }
+    $ua = str_replace(["\r", "\n", "\t"], ' ', (string)($_SERVER['HTTP_USER_AGENT'] ?? '-'));
+    $line = sprintf("%s\t%s\t%s\t%s\n", date('Y-m-d H:i:s'), $_SERVER['REMOTE_ADDR'] ?? '-', $reason, substr($ua, 0, 200));
+    @file_put_contents($file, $line, FILE_APPEND | LOCK_EX);
+}
+
+/** Bot dostaje „sukces”, żeby nie wiedział, że został odfiltrowany — mail nie jest wysyłany. */
+function guard_reject_silently(string $reason, string $successMessage): void {
+    guard_log($reason);
+    json_response('success', $successMessage);
+}
+
+/** Zwraca true, jeśli IP przekroczyło limit; w przeciwnym razie zapisuje to zgłoszenie. */
+function guard_rate_limited(): bool {
+    $dir = guard_dir();
+    if ($dir === null) {
+        return false; // brak zapisu = nie blokujemy prawdziwych pacjentów
+    }
+    $fp = @fopen($dir . '/rate.json', 'c+');
+    if (!$fp) {
+        return false;
+    }
+    flock($fp, LOCK_EX);
+    $data = json_decode((string)stream_get_contents($fp), true);
+    $data = is_array($data) ? $data : [];
+    $now = time();
+
+    foreach ($data as $k => $times) {
+        $data[$k] = array_values(array_filter((array)$times, function ($t) use ($now) { return $t > $now - 86400; }));
+        if (!$data[$k]) {
+            unset($data[$k]);
+        }
+    }
+
+    $key = hash('sha256', 'artisan-form|' . ($_SERVER['REMOTE_ADDR'] ?? ''));
+    $times = $data[$key] ?? [];
+    $lastHour = count(array_filter($times, function ($t) use ($now) { return $t > $now - 3600; }));
+    $limited = $lastHour >= GUARD_MAX_PER_HOUR || count($times) >= GUARD_MAX_PER_DAY;
+
+    if (!$limited) {
+        $times[] = $now;
+        $data[$key] = $times;
+    }
+    ftruncate($fp, 0);
+    rewind($fp);
+    fwrite($fp, (string)json_encode($data));
+    fflush($fp);
+    flock($fp, LOCK_UN);
+    fclose($fp);
+    return $limited;
+}
+
+/** Usuwa znaki nowej linii i cudzysłowy — wartości trafiają do nagłówków maila. */
+function header_safe(string $value): string {
+    return trim(str_replace(["\r", "\n", '"', "\0"], ' ', $value));
+}
+
 function processUploadedFiles(): array {
     $uploadedFiles = [];
     $uploadDir = __DIR__ . '/uploads/';
-    
+
     // Utwórz katalog uploads jeśli nie istnieje
     if (!is_dir($uploadDir)) {
         mkdir($uploadDir, 0755, true);
     }
-    
+
+    // Rozszerzenie wynika z faktycznej zawartości pliku, nie z nazwy podanej przez przeglądarkę
+    $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/gif' => 'gif', 'image/webp' => 'webp'];
+
     if (!empty($_FILES)) {
         foreach ($_FILES as $inputName => $file) {
+            if (count($uploadedFiles) >= GUARD_MAX_FILES) {
+                break;
+            }
+            if (!is_array($file) || is_array($file['error'])) {
+                continue; // pomiń tablice plików (formularz ich nie wysyła)
+            }
             if ($file['error'] === UPLOAD_ERR_OK) {
                 // Sprawdź rozmiar pliku (8MB max)
                 if ($file['size'] > 8 * 1024 * 1024) {
                     continue; // Pomiń zbyt duże pliki
                 }
-                
-                // Sprawdź typ pliku
-                $allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-                if (!in_array($file['type'], $allowedTypes)) {
-                    continue; // Pomiń nieprawidłowe typy plików
+
+                // Sprawdź typ pliku po zawartości
+                $imageInfo = @getimagesize($file['tmp_name']);
+                $mime = $imageInfo['mime'] ?? '';
+                if (!isset($extensions[$mime])) {
+                    continue; // Pomiń pliki, które nie są obrazami
                 }
-                
+
                 // Wygeneruj bezpieczną nazwę pliku
-                $fileInfo = pathinfo($file['name']);
-                $extension = strtolower($fileInfo['extension'] ?? 'jpg');
-                $fileName = uniqid('photo_' . $inputName . '_', true) . '.' . $extension;
+                $inputName = preg_replace('/[^a-z0-9_]/i', '', (string)$inputName) ?: 'photo';
+                $fileName = uniqid('photo_' . $inputName . '_', true) . '.' . $extensions[$mime];
                 $filePath = $uploadDir . $fileName;
-                
+
                 if (move_uploaded_file($file['tmp_name'], $filePath)) {
                     $uploadedFiles[$inputName] = [
-                        'original_name' => $file['name'],
+                        'original_name' => header_safe((string)$file['name']),
                         'saved_name' => $fileName,
                         'path' => $filePath,
                         'size' => $file['size']
@@ -63,25 +162,95 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
     json_response('error', 'Tylko POST');
 }
 
-// Przetwórz przesłane pliki
-$uploadedFiles = processUploadedFiles();
+$isEn = ($_POST['_lang'] ?? '') === 'en';
+$t = function (string $pl, string $en) use ($isEn): string { return $isEn ? $en : $pl; };
+$successMessage = $config['messages']['success'] ?? 'Formularz został wysłany pomyślnie!';
+$str = function (string $key): string { return is_string($_POST[$key] ?? null) ? trim($_POST[$key]) : ''; };
 
-// Minimalna walidacja
-$name  = trim($_POST['name'] ?? '');
-$email = trim($_POST['email'] ?? '');
-if ($name === '' || $email === '') {
-    json_response('error', 'Brak imienia lub emaila');
+// --- 1. Pułapki na boty (odpowiadamy „sukcesem”, ale nic nie wysyłamy) ---
+if ($str('website') !== '') {
+    guard_reject_silently('honeypot', $successMessage);
+}
+// _elapsed ustawia skrypt strony; bot wysyłający POST bezpośrednio go nie ma
+$elapsedMs = $str('_elapsed');
+if ($elapsedMs === '' || !ctype_digit($elapsedMs)) {
+    guard_reject_silently('no-js-token', $successMessage);
+}
+if ((int)$elapsedMs < GUARD_MIN_SECONDS * 1000) {
+    guard_reject_silently('too-fast ' . $elapsedMs . 'ms', $successMessage);
 }
 
-if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-    json_response('error', 'Nieprawidłowy email');
+// --- 2. Walidacja po stronie serwera (te same reguły co w formularzu) ---
+$name  = $str('name');
+$email = $str('email');
+$errors = [];
+
+if ($name === '' || mb_strlen($name) > 100) {
+    $errors[] = $t('Podaj imię i nazwisko', 'Please enter your name');
+}
+if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+    $errors[] = $t('Podaj prawidłowy adres e-mail', 'Please enter a valid e-mail address');
+}
+
+$allowedProcedures = array_keys($config['procedures'] ?? []) ?: ['deep-plane-facelift', 'upper-eyelid', 'lower-eyelid', 'nose-correction', 'ear-correction', 'other'];
+$postedProcedures = isset($_POST['procedures']) && is_array($_POST['procedures']) ? $_POST['procedures'] : [];
+if (!$postedProcedures || array_diff(array_map('strval', $postedProcedures), $allowedProcedures)) {
+    $errors[] = $t('Wybierz zabieg', 'Please choose a treatment');
+}
+
+$allowedDoctors = array_keys($config['doctors'] ?? []) ?: ['dr-witwicki', 'dr-mazurek', 'dr-pietruski', 'dr-jonczyk', 'any-specialist'];
+if (!in_array($str('doctor'), $allowedDoctors, true)) {
+    $errors[] = $t('Wybierz specjalistę', 'Please choose a specialist');
+}
+
+$ageRaw = $str('age');
+$minAge = (int)($config['validation']['min_age'] ?? 18);
+$maxAge = (int)($config['validation']['max_age'] ?? 120);
+if (!ctype_digit($ageRaw) || (int)$ageRaw < $minAge || (int)$ageRaw > $maxAge) {
+    $errors[] = $t("Podaj wiek ({$minAge}–{$maxAge})", "Please enter your age ({$minAge}–{$maxAge})");
+}
+
+foreach (['previous_procedures', 'chronic_diseases', 'medications'] as $yesNo) {
+    if (!in_array($str($yesNo), ['yes', 'no'], true)) {
+        $errors[] = $t('Odpowiedz na wszystkie pytania oznaczone *', 'Please answer all questions marked *');
+        break;
+    }
+}
+
+$terms = isset($_POST['terms']) && is_array($_POST['terms']) ? array_map('strval', $_POST['terms']) : [];
+if (array_diff(['adult', 'regulations', 'privacy'], $terms)) {
+    $errors[] = $t('Zaakceptuj wszystkie wymagane zgody', 'Please accept all required consents');
+}
+
+foreach (['expectations', 'previous_procedures_details', 'medications_details', 'additional_comments', 'other_procedure', 'phone'] as $field) {
+    if (mb_strlen($str($field)) > GUARD_MAX_TEXT) {
+        $errors[] = $t('Jedno z pól jest za długie', 'One of the fields is too long');
+        break;
+    }
+}
+
+if ($errors) {
+    guard_log('invalid: ' . implode('; ', $errors));
+    json_response('error', $t('Popraw formularz', 'Please correct the form'), ['errors' => $errors]);
+}
+
+// --- 3. Limit zgłoszeń z jednego adresu IP ---
+if (guard_rate_limited()) {
+    guard_log('rate-limit');
+    json_response('error', $t(
+        'Wysłano już kilka zgłoszeń z tego urządzenia. Spróbuj później lub zadzwoń do nas.',
+        'Several requests have already been sent from this device. Please try again later or call us.'
+    ));
 }
 
 if (!function_exists('mail')) {
     json_response('error', 'Funkcja mail() niedostępna');
 }
 
-$phone = trim($_POST['phone'] ?? '');
+// Pliki zapisujemy dopiero po przejściu walidacji
+$uploadedFiles = processUploadedFiles();
+
+$phone = $str('phone');
 $phone = $phone !== '' ? $phone : 'Nie podano';
 
 // Mapowanie zabiegów jeśli dostępna konfiguracja
@@ -99,7 +268,7 @@ if (!empty($rawProcedures)) {
 }
 
 // Mapowanie lekarza
-$doctorRaw = trim($_POST['doctor'] ?? '');
+$doctorRaw = $str('doctor');
 $doctorLabel = $doctorRaw !== '' && !empty($config['doctors'][$doctorRaw])
     ? $config['doctors'][$doctorRaw]
     : ($doctorRaw !== '' ? htmlspecialchars($doctorRaw, ENT_QUOTES, 'UTF-8') : 'Nie wybrano');
@@ -108,19 +277,19 @@ $safeName  = htmlspecialchars($name, ENT_QUOTES, 'UTF-8');
 $safeEmail = htmlspecialchars($email, ENT_QUOTES, 'UTF-8');
 $safePhone = htmlspecialchars($phone, ENT_QUOTES, 'UTF-8');
 
-$to = $config['email']['to'] ?? 'klinika@artisanclinic.pl';
+$to = trim($config['email']['to'] ?? 'klinika@artisanclinic.pl');
 $subjectPrefix = $config['email']['subject_prefix'] ?? 'Konsultacja online - ';
-$subject = $subjectPrefix . $safeName;
+$subject = header_safe($subjectPrefix . $name);
 
-$age = trim($_POST['age'] ?? '');
-$expectations = trim($_POST['expectations'] ?? '');
-$previous_procedures = trim($_POST['previous_procedures'] ?? '');
-$previous_procedures_details = trim($_POST['previous_procedures_details'] ?? '');
-$chronic_diseases = trim($_POST['chronic_diseases'] ?? '');
-$medications = trim($_POST['medications'] ?? '');
-$medications_details = trim($_POST['medications_details'] ?? '');
-$additional_comments = trim($_POST['additional_comments'] ?? '');
-$other_procedure = trim($_POST['other_procedure'] ?? '');
+$age = $str('age');
+$expectations = $str('expectations');
+$previous_procedures = $str('previous_procedures');
+$previous_procedures_details = $str('previous_procedures_details');
+$chronic_diseases = $str('chronic_diseases');
+$medications = $str('medications');
+$medications_details = $str('medications_details');
+$additional_comments = $str('additional_comments');
+$other_procedure = $str('other_procedure');
 
 $messageLines = [];
 $messageLines[] = 'Nowe zgłoszenie konsultacji online';
