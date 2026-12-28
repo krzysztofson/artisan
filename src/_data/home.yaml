@@ -11,7 +11,7 @@ pl:
     offer: Zobacz ofertę
     metaLeft: "Chirurgia plastyczna &nbsp;·&nbsp; Medycyna estetyczna"
     scroll: Przewiń
-    metaRight: "ul. Nasturcjowa 6 &nbsp;·&nbsp; ul. Francuska 42"
+    metaRight: "ul. Nasturcjowa 6 &nbsp;·&nbsp; ul. Dolna 17 lok. 1"
   ticker: [Deep Plane Face Lifting, Rynoplastyka, Chirurgia piersi, Rekonstrukcja po mastektomii, Plastyka brzucha, Lifting szyi, Medycyna estetyczna]
   ids: { about: onas, offer: oferta, team: zespol, path: sciezka }
   about:
@@ -69,7 +69,7 @@ pl:
   path:
     no: 04 / Przebieg
     title: Od rozmowy <em>do rezultatu</em>
-    lede: Konsultacje odbywają się przy ul. Francuskiej 42, zabiegi — w&nbsp;klinice przy ul. Nasturcjowej 6.
+    lede: Konsultacje odbywają się przy ul. Dolnej 17 lok. 1 (wejście od Konduktorskiej), zabiegi — w&nbsp;klinice przy ul. Nasturcjowej 6.
     steps:
       - { t: Konsultacja, p: "Rozmowa i&nbsp;badanie. Omawiamy oczekiwania, wskazania oraz realne możliwości danej metody." }
       - { t: Plan leczenia, p: "Dobór techniki, kwalifikacja, zalecane badania, wycena oraz ustalenie terminu." }
@@ -88,7 +88,7 @@ en:
     offer: See treatments
     metaLeft: "Plastic surgery &nbsp;·&nbsp; Aesthetic medicine"
     scroll: Scroll
-    metaRight: "ul. Nasturcjowa 6 &nbsp;·&nbsp; ul. Francuska 42"
+    metaRight: "ul. Nasturcjowa 6 &nbsp;·&nbsp; ul. Dolna 17 lok. 1"
   ticker: [Deep Plane Face Lifting, Rhinoplasty, Breast surgery, Post-mastectomy reconstruction, Tummy tuck, Neck lift, Aesthetic medicine]
   ids: { about: about, offer: offer, team: team, path: process }
   about:
@@ -146,7 +146,7 @@ en:
   path:
     no: 04 / Process
     title: From conversation <em>to result</em>
-    lede: Consultations take place at ul. Francuska 42, procedures — at the clinic at ul. Nasturcjowa 6.
+    lede: Consultations take place at ul. Dolna 17 lok. 1 (entrance from Konduktorska St.), procedures — at the clinic at ul. Nasturcjowa 6.
     steps:
       - { t: Consultation, p: "A conversation and examination. We discuss expectations, indications and what the method can realistically achieve." }
       - { t: Treatment plan, p: "Choice of technique, qualification, recommended tests, quote and scheduling." }
