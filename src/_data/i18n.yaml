@@ -71,7 +71,7 @@ pl:
     lede: Recepcja czynna od poniedziałku do piątku, 8:00–20:00. Odpowiadamy również mailowo.
     locations: Lokalizacje
     addr1: { label: "Artisan Clinic — zabiegi", lines: "ul. Nasturcjowa 6<br />03-989 Warszawa" }
-    addr2: { label: "Klinika Dr Witwicki — konsultacje", lines: "ul. Dolna 17 lok. 1<br />(wejście od Konduktorskiej)<br />00-773 Warszawa" }
+    addr2: { label: "Artisan Clinic — konsultacje", lines: "ul. Dolna 17 lok. 1<br />(wejście od Konduktorskiej)<br />00-773 Warszawa" }
     booking: Rezerwacje
     bookingNote: Wszystkie terminy dostępne są w&nbsp;rezerwacji telefonicznej.
     weekdays: [Poniedziałek — Piątek, "8:00 — 20:00"]
@@ -182,7 +182,7 @@ en:
     lede: Reception is open Monday to Friday, 8:00–20:00. We also answer by e-mail.
     locations: Locations
     addr1: { label: "Artisan Clinic — procedures", lines: "ul. Nasturcjowa 6<br />03-989 Warsaw" }
-    addr2: { label: "Klinika Dr Witwicki — consultations", lines: "ul. Dolna 17 lok. 1<br />(entrance from Konduktorska St.)<br />00-773 Warsaw" }
+    addr2: { label: "Artisan Clinic — consultations", lines: "ul. Dolna 17 lok. 1<br />(entrance from Konduktorska St.)<br />00-773 Warsaw" }
     booking: Appointments
     bookingNote: All appointments can be booked by phone.
     weekdays: [Monday — Friday, "8:00 — 20:00"]
